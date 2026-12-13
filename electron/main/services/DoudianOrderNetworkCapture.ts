@@ -5,6 +5,22 @@ const BLOCKED_FIELD = /buyer|customer|receiver|address|phone|mobile|telephone|co
 
 export type OrderNetworkEvidence = { path: string; observedAt: string; fields: unknown }
 
+/** Keep only shop identifiers from other official page responses. */
+export function shopIdentities(value: unknown): Array<{ shop_id: string }> {
+  const ids = new Set<string>()
+  let visited = 0
+  const walk = (node: unknown, depth: number) => {
+    if (!node || typeof node !== 'object' || depth > 10 || ++visited > 20_000) return
+    if (Array.isArray(node)) { node.forEach(item => walk(item, depth + 1)); return }
+    for (const [key, child] of Object.entries(node)) {
+      if (/^(?:shop_id|shopId|current_shop_id)$/i.test(key) && /^\d{5,}$/.test(String(child))) ids.add(String(child))
+      else if (typeof child === 'object') walk(child, depth + 1)
+    }
+  }
+  walk(value, 0)
+  return [...ids].map(shop_id => ({ shop_id }))
+}
+
 export function sanitizeOrderResponse(value: unknown, depth = 0, inSpecification = false): unknown {
   if (depth > 12 || value === null) return undefined
   if (Array.isArray(value)) {
@@ -35,12 +51,13 @@ export function observeOrderResponses(page: Page) {
     let url: URL
     try { url = new URL(response.url()) } catch { return }
     if (url.protocol !== 'https:' || !(url.hostname === 'jinritemai.com' || url.hostname.endsWith('.jinritemai.com'))) return
-    if (!/^\/api\/order\/searchlist$/i.test(url.pathname) && url.pathname !== '/b/a/api/v1/reach/list') return
+    const orderResponse = /^\/api\/order\/searchlist$/i.test(url.pathname) || url.pathname === '/b/a/api/v1/reach/list'
     if (!response.headers()['content-type']?.includes('json')) return
     jobs.push((async () => {
       try {
-        const cleaned = sanitizeOrderResponse(await response.json())
-        if (!cleaned) return
+        const body = await response.json()
+        const cleaned = orderResponse ? sanitizeOrderResponse(body) : shopIdentities(body)
+        if (!cleaned || (Array.isArray(cleaned) && cleaned.length === 0)) return
         const serialized = JSON.stringify(cleaned)
         if (serialized.length > 300_000 || evidence.length >= 2000) { dropped++; return }
         evidence.push({ path: `${url.origin}${url.pathname}`, observedAt: new Date().toISOString(), fields: cleaned })

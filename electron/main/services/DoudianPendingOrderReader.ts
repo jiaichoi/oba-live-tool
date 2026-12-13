@@ -342,8 +342,21 @@ export async function capturePendingOrderPages(page: Page): Promise<PendingOrder
   if (!currentUrlIsOrderPage(page)) throw new Error('当前不是抖店官方订单列表页')
   const result: PendingOrderCapture = { sourceUrl: ORDER_URL, visibleShopId: null, startedAt: new Date().toISOString(),
     finishedAt: '', partitions: [], complete: false, issues: [] }
-  result.visibleShopId = await page.locator('body').evaluate(node =>
-    node.textContent?.match(/(?:店铺\s*ID|店铺编号)\s*[:：]\s*(\d{5,})/)?.[1] ?? null)
+  const shopIdInPage = () => page.locator('body').evaluate(node =>
+    node.textContent?.match(/(?:店铺\s*ID|店铺编号)\s*[:：]?\s*(\d{5,})/)?.[1] ?? null)
+  result.visibleShopId = await shopIdInPage()
+  if (!result.visibleShopId) {
+    const shopMenu = page.locator('[class*="shopTitle__"]').first()
+    if (await shopMenu.count() === 1) {
+      try {
+        await shopMenu.click({ timeout: 5000 })
+        await page.getByText(/^店铺\s*ID$/).first().waitFor({ state: 'visible', timeout: 5000 })
+        result.visibleShopId = await shopIdInPage()
+      } finally {
+        await shopMenu.click({ timeout: 5000 }).catch(() => undefined)
+      }
+    }
+  }
   const partitions = ['recent_6_months'] as const
   for (const key of partitions) {
     try {

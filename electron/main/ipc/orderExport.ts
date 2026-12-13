@@ -35,19 +35,23 @@ function shopIdFromEvidence(evidence: OrderNetworkEvidence[]): string | null {
     const record = value as Record<string, unknown>
     const trace = record.trace_data as { shop_id?: unknown } | undefined
     if (trace && /^\d{5,}$/.test(String(trace.shop_id ?? ''))) ids.add(String(trace.shop_id))
+    if (/^\d{5,}$/.test(String(record.shop_id ?? ''))) ids.add(String(record.shop_id))
     Object.values(record).forEach(walk)
   }
-  evidence.filter(item => item.path.endsWith('/b/a/api/v1/reach/list')).forEach(item => walk(item.fields))
+  // The reach endpoint is not guaranteed to run on every order-page visit.
+  // The official order-list response can carry the same trace shop identity.
+  evidence.forEach(item => walk(item.fields))
   return ids.size === 1 ? [...ids][0] : null
 }
 
 export function organizedRows(capture: PendingOrderCapture, evidence: OrderNetworkEvidence[]): OrganizedRow[] {
   const partition = capture.partitions[0]
   if (partition?.issues.length) throw new Error(`待发货范围或订单行未通过核验：${partition.issues[0]}；未更新当天结果`)
-  if (!capture.complete || !/^\d{5,}$/.test(String(capture.visibleShopId ?? '')) ||
-      !partition || capture.partitions.length !== 1 || partition.key !== 'recent_6_months' ||
+  if (!capture.complete || !/^\d{5,}$/.test(String(capture.visibleShopId ?? '')))
+    throw new Error('官方响应及页面均未取得可核对的店铺 ID')
+  if (!partition || capture.partitions.length !== 1 || partition.key !== 'recent_6_months' ||
       partition.displayedPendingCount === null || !partition.endedAtLastPage)
-    throw new Error('店铺身份、近6个月待发货范围或分页未读全')
+    throw new Error('近6个月待发货范围或分页未读全')
   if (partition.displayedPendingCount === 0) {
     if (!partition.emptyStateConfirmed || partition.issues.length) throw new Error('0单未通过空表状态核对')
     return []
@@ -326,6 +330,8 @@ export function setupOrderExportIpcHandlers() {
       if (capture.partitions.some(part => part.issues.length || !part.endedAtLastPage))
         throw new Error(`首次逐页读取未完成：${capture.partitions.flatMap(part => part.issues).slice(0, 2).join('；') || '未到达末页'}`)
       const check = await capturePendingOrderPages(page)
+      if (capture.visibleShopId && check.visibleShopId && capture.visibleShopId !== check.visibleShopId)
+        throw new Error('两次逐页读取期间店铺 ID 变化；未更新当天结果')
       if (check.partitions.some(part => part.issues.length || !part.endedAtLastPage))
         throw new Error(`复核逐页读取未完成：${check.partitions.flatMap(part => part.issues).slice(0, 2).join('；') || '未到达末页'}`)
       const evidence = await stopObserving()

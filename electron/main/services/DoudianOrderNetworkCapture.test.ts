@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { it } from 'node:test'
 import type { Page, Response } from 'playwright'
-import { observeOrderResponses, sanitizeOrderResponse } from './DoudianOrderNetworkCapture'
+import { observeOrderResponses, sanitizeOrderResponse, shopIdentities } from './DoudianOrderNetworkCapture'
+
+it('retains only a shop ID from another official response', () => {
+  assert.deepEqual(shopIdentities({ data: { current_shop_id: '123456789', buyerPhone: '13800138000',
+    token: 'secret' } }), [{ shop_id: '123456789' }])
+  assert.deepEqual(shopIdentities({ data: { shop_id: 'bad' } }), [])
+})
 
 it('retains order fields without buyer contacts or auth material', () => {
   const raw = { data: { orders: [{ shopOrderId: '1234567890123456789', skuOrderId: '2234567890123456789',
